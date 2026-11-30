@@ -271,6 +271,8 @@ enum Msg {
 	/// A work item (or any link) was clicked: open this URL in the browser.
 	OpenLink(String),
 	CopyLink,
+	/// The action bar: wrap long lines in thread code (true) or scroll them.
+	Wrap,
 	/// A diff line number was clicked: comment on that line (the old side when true).
 	LineAt(u32, bool),
 	/// The line comment box's buttons.
@@ -790,6 +792,8 @@ struct App {
 	ai_run: HashMap<String, Instant>,
 	/// The review settings menu behind the gear is open.
 	rv_menu: bool,
+	/// Wrap long lines in the code shown with a comment thread.
+	wrap:    bool,
 	page:    Option<Page>,
 	compose: Option<Composer>,
 	voting:  bool,
@@ -1115,6 +1119,7 @@ impl App {
 			ai: None,
 			ai_run: HashMap::new(),
 			rv_menu: false,
+			wrap: false,
 			page: None,
 			compose: None,
 			voting: false,
@@ -1692,6 +1697,7 @@ impl App {
 			.child(html::span("Add comment").class("abtn pri").title("Comment on the pull request (c)").on_click(Msg::NewComment))
 			.child(vote)
 			.child(html::span("Open in browser").class("abtn").title("Open this pull request in Azure DevOps (o)").on_click(Msg::OpenWeb))
+			.child(html::span(if self.wrap { "Wrap: on" } else { "Wrap: off" }).class(if self.wrap { "abtn on" } else { "abtn" }).title("Wrap long lines in the code shown with comments, or scroll them sideways").on_click(Msg::Wrap))
 			.child(html::span("Copy link").class("abtn").title("Copy the pull request link (y)").on_click(Msg::CopyLink));
 		let files = p.detail.as_ref().map_or(0, |d| d.changes.len());
 		let tab = |id: &str, label: String, on: bool| html::span(label).class(if on { "ptab on" } else { "ptab" }).on_click(Msg::PrTab(id.to_owned()));
@@ -1751,7 +1757,7 @@ impl App {
 		head = head.child(html::span(label).class(format!("chip {tone} right")));
 		let mut card = html::div().class(if selected { "card cur" } else { "card" }).on_click(Msg::Thread(t.id)).child(head);
 		if with_code && let Some(hunks) = p.snippet(t) {
-			let diff = ui::diff().key(format!("sn{}", t.id)).hunks(hunks).path(t.file().unwrap_or_default().to_owned()).mode(ui::DiffMode::Unified);
+			let diff = ui::diff().key(format!("sn{}", t.id)).hunks(hunks).path(t.file().unwrap_or_default().to_owned()).mode(ui::DiffMode::Unified).prop("wrap", self.wrap);
 			card = card.child(html::div().class("snip").child(diff));
 		}
 		for (i, c) in t.human().enumerate() {
@@ -2791,6 +2797,7 @@ impl App {
 					};
 				}
 			},
+			Msg::Wrap => self.wrap = !self.wrap,
 			Msg::CopyLink => {
 				if let Some(u) = self.page.as_ref().and_then(|p| Some(self.client.as_ref()?.web_url(&p.pr))) {
 					self.copy(&u, "link");
