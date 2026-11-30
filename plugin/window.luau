@@ -63,7 +63,11 @@ tern.command({
 				cx2:toast("success", "Azure DevOps", last)
 				return
 			end
-			cx2:toast("success", "Azure DevOps", last .. ". Reopen the pane to use the new build.")
+			if string.find(last, "restarted", 1, true) then
+				cx2:toast("success", "Azure DevOps", last)
+			else
+				cx2:toast("success", "Azure DevOps", last .. ". Open Azure DevOps from the palette to use the new build.")
+			end
 			-- Reload last: it replaces this window half, so the toast above has to come first.
 			tern.process.run({ "tern", "plugin", "reload", "azdo" }, { timeout_ms = 30000 }, function() end)
 		end)

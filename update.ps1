@@ -3,7 +3,9 @@
 # are no longer locked get deleted. Restart the open Azure DevOps pane to pick up the new binary.
 # Last stdout line is the result ("Already up to date ..." or "Updated ..."). -NoReload leaves the
 # plugin reload to the caller (the palette command reloads after it has shown its toast).
-param([switch]$NoPull, [switch]$NoReload, [switch]$Force)
+# After installing it restarts every running tern-azdo pane in this Tern window on the new binary
+# (a new pane opens beside each old one, then the old one closes); -NoRestart leaves them running.
+param([switch]$NoPull, [switch]$NoReload, [switch]$Force, [switch]$NoRestart)
 $ErrorActionPreference = 'Stop'
 $PSStyle.OutputRendering = 'PlainText'
 $env:NO_COLOR = '1'
@@ -45,5 +47,26 @@ Get-ChildItem $bin -Filter 'tern-azdo.old*.exe' | ForEach-Object {
 	try { Remove-Item $_.FullName -ErrorAction Stop } catch { }
 }
 
+$restarted = 0
+if (-not $NoRestart) {
+	try {
+		$ls = tern ls --json | ConvertFrom-Json
+		$old = foreach ($sess in $ls.sessions) { foreach ($tab in $sess.tabs) { foreach ($b in $tab.blocks) {
+			$what = (@($b.program, $b.command) + @($b.args)) -join ' '
+			if ($b.live -and $what -match 'tern-azdo') { $b }
+		} } }
+		foreach ($b in $old) {
+			$launch = @('split', "$($b.id)", 'right', '--keep-open')
+			if ($b.cwd) { $launch += @('--cwd', $b.cwd) }
+			tern @launch -- tern-azdo | Out-Null
+			if ($LASTEXITCODE -eq 0) {
+				tern close "$($b.id)" | Out-Null
+				$restarted++
+			}
+		}
+	} catch { Write-Warning "could not restart open panes: $($_.Exception.Message)" }
+}
+
 if (-not $NoReload) { tern plugin reload azdo | Out-Host }
-Write-Output "Updated $before -> $after"
+$tail = if ($restarted -gt 0) { " ($restarted open pane(s) restarted)" } else { '' }
+Write-Output "Updated $before -> $after$tail"
