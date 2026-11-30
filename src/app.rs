@@ -116,7 +116,7 @@ const CSS: &str = "\
 .abtn:hover{border-color:var(--sf-c-accent);color:var(--sf-c-accent)}.abtn.pri{background:color-mix(in srgb,var(--sf-c-accent) 22%,transparent);border-color:var(--sf-c-accent)}\
 .abtn.on{border-color:var(--sf-c-accent)}.abtn.ok{color:#3fb950;border-color:#3fb950}.abtn.bad{color:#f85149;border-color:#f85149}.abtn.wait{color:#d29922;border-color:#d29922}\
 .cbtn{padding:2px 10px;border-radius:5px;cursor:pointer;font-size:12px;font-weight:600;border:1px solid color-mix(in srgb,var(--sf-c-muted) 50%,transparent)}.cbtn:hover{border-color:var(--sf-c-accent);color:var(--sf-c-accent)}.cbtn.pri{background:color-mix(in srgb,var(--sf-c-accent) 22%,transparent);border-color:var(--sf-c-accent)}\
-.cact{display:flex;align-items:center;gap:10px;padding:4px 0 0 36px}.cab{color:var(--sf-c-muted);cursor:pointer;font-size:12px}.cab:hover{color:var(--sf-c-accent)}\
+.rrow{display:flex;align-items:center;gap:8px;padding:10px 0 0}.rfake{flex:1;min-width:0;padding:6px 10px;border-radius:6px;cursor:text;color:var(--sf-c-muted);border:1px solid color-mix(in srgb,var(--sf-c-muted) 45%,transparent)}.rfake:hover{border-color:var(--sf-c-accent)}.rbox{display:flex;flex-direction:column;gap:8px;padding:10px 0 0}.cact{display:flex;align-items:center;gap:10px;padding:4px 0 0 36px}.cab{color:var(--sf-c-muted);cursor:pointer;font-size:12px}.cab:hover{color:var(--sf-c-accent)}\
 .rvp{overflow:hidden;white-space:nowrap}.pvt{cursor:pointer;color:var(--sf-c-accent);font-weight:600}.pvt.on{text-decoration:underline}\
 .pvb{height:100%;min-height:0;box-sizing:border-box;overflow-y:auto;white-space:pre-wrap;padding:6px 10px;border:1px solid var(--sf-c-accent);border-radius:6px;font-family:Geist,system-ui,sans-serif;font-size:12.5px}\
 .rvb{margin-left:auto;align-self:center;padding:3px 12px;border-radius:6px;cursor:pointer;font-weight:600;background:color-mix(in srgb,var(--sf-c-accent) 22%,transparent);border:1px solid var(--sf-c-accent)}\
@@ -895,13 +895,36 @@ fn ago(when: &str) -> String {
 		s if s < 86_400 => format!("{}h ago", s / 3600),
 		s if s < 86_400 * 2 => "yesterday".into(),
 		s if s < 86_400 * 30 => format!("{}d ago", s / 86_400),
-		_ => t.with_timezone(&chrono::Local).format("%b %-d, %Y").to_string(),
+		s if s < 86_400 * 365 => format!("{}mo ago", s / (86_400 * 30)),
+		s => format!("{}y ago", s / (86_400 * 365)),
 	}
+}
+
+/// The zone as people write it: EST or EDT for US Eastern, else the offset (UTC-06:00).
+fn zone_name(t: &chrono::DateTime<chrono::Local>) -> String {
+	let secs = t.offset().local_minus_utc();
+	match secs {
+		-18_000 => "EST".into(),
+		-14_400 => "EDT".into(),
+		s => format!("UTC{:+03}:{:02}", s / 3600, (s.abs() % 3600) / 60),
+	}
+}
+
+/// The full local date and time with its zone, then how long ago it was: `Nov 20, 2026, 3:42 PM EST (2d ago)`.
+fn when_label(when: &str) -> String {
+	let Ok(t) = chrono::DateTime::parse_from_rfc3339(when) else { return String::new() };
+	let local = t.with_timezone(&chrono::Local);
+	format!("{} {} ({})", local.format("%b %-d, %Y, %-I:%M %p"), zone_name(&local), ago(when))
 }
 
 /// The full local time, shown on hover.
 fn when_full(when: &str) -> String {
-	chrono::DateTime::parse_from_rfc3339(when).map(|t| t.with_timezone(&chrono::Local).format("%a %b %-d, %Y at %-I:%M %p").to_string()).unwrap_or_default()
+	chrono::DateTime::parse_from_rfc3339(when)
+		.map(|t| {
+			let local = t.with_timezone(&chrono::Local);
+			format!("{} {}", local.format("%A, %B %-d, %Y at %-I:%M:%S %p"), zone_name(&local))
+		})
+		.unwrap_or_default()
 }
 
 /// `PS` for Priya Shah.
@@ -997,7 +1020,7 @@ fn person(name: &str) -> html::El<Msg> {
 }
 
 fn time(when: &str, extra: &str) -> html::El<Msg> {
-	html::span(ago(when)).class(format!("when {extra}")).title(when_full(when))
+	html::span(when_label(when)).class(format!("when {extra}")).title(when_full(when))
 }
 
 /// A timeline entry: a dot and the line down to the next entry, then the entry.
@@ -1429,7 +1452,7 @@ impl App {
 
 	/// Lines for the main region (the dock takes the rest).
 	fn avail(&self) -> f64 {
-		let in_dock = self.compose.as_ref().is_some_and(|c| !matches!(c.kind, ComposeKind::ReviewPrompt(_) | ComposeKind::ReviewAgent | ComposeKind::Files));
+		let in_dock = self.compose.as_ref().is_some_and(|c| !matches!(c.kind, ComposeKind::Comment(Some(_)) | ComposeKind::ReviewPrompt(_) | ComposeKind::ReviewAgent | ComposeKind::Files));
 		let dock = 2.0 + if in_dock || self.voting { 2.2 } else { 0.0 };
 		(self.rows - dock - 0.5).max(6.0)
 	}
@@ -1472,7 +1495,7 @@ impl App {
 			}
 			dock.push(row.child(html::span("Esc cancels").class("dim")).into());
 		}
-		if let Some(c) = self.compose.as_ref().filter(|c| !matches!(c.kind, ComposeKind::Inline { .. } | ComposeKind::ReviewPrompt(_) | ComposeKind::ReviewAgent | ComposeKind::Files)) {
+		if let Some(c) = self.compose.as_ref().filter(|c| !matches!(c.kind, ComposeKind::Inline { .. } | ComposeKind::Comment(Some(_)) | ComposeKind::ReviewPrompt(_) | ComposeKind::ReviewAgent | ComposeKind::Files)) {
 			let file = self.page.as_ref().and_then(Page::change).map(|c| c.path().rsplit('/').next().unwrap_or_default().to_owned()).unwrap_or_default();
 			let placeholder: String = match c.kind {
 				ComposeKind::Org => "Organization, e.g. Contoso or https://dev.azure.com/Contoso (Enter saves)".into(),
@@ -1769,17 +1792,46 @@ impl App {
 			let body = html::div().class("cmb").child(meta).child(ui::md(c.content.clone().unwrap_or_default()));
 			card = card.child(html::div().class(if i == 0 { "cm" } else { "cm rep" }).child(avatar(&c.author.display_name)).child(body));
 		}
-		let reply = html::span("Reply").class("cbtn pri").title("Reply to this thread (a)").on_click(Msg::ReplyTo(t.id));
 		let resolve = if t.is_open() {
-			html::span("Resolve").class("cbtn").title("Mark this thread resolved").on_click(Msg::Resolve(t.id, true))
+			html::button("Resolve").class("azbtn").title("Mark this thread resolved").on_click(Msg::Resolve(t.id, true))
 		} else {
-			html::span("Reopen").class("cbtn").title("Reactivate this thread").on_click(Msg::Resolve(t.id, false))
+			html::button("Reopen").class("azbtn").title("Reactivate this thread").on_click(Msg::Resolve(t.id, false))
 		};
+		let me = self.me.as_ref().map_or("You", |m| m.display_name.as_str());
+		let replying = self.compose.as_ref().filter(|c| matches!(c.kind, ComposeKind::Comment(Some(id)) if id == t.id));
+		card = card.child(if let Some(c) = replying {
+			html::div()
+				.key("rbox")
+				.class("rbox")
+				.child(
+					ui::editor()
+						.key("ed")
+						.text(c.draft.clone())
+						.cursor(c.utf16_cursor())
+						.placeholder("Write a reply. Markdown works. Enter sends, Shift+Enter new line, Esc cancels.")
+						.sendable(true)
+						.max_lines(10u32)
+						.on_send(|t| Msg::Send(t.to_owned()))
+						.on_edit(|e| Msg::Edit(e.clone()))
+						.on_focus(Msg::Focus),
+				)
+				.child(
+					html::div()
+						.class("azcbf")
+						.child(html::button("Cancel").class("azbtn").on_click(Msg::Cancel))
+						.child(resolve)
+						.child(html::button("Reply").class("azbtn pri").on_click(Msg::Submit)),
+				)
+		} else {
+			html::div()
+				.class("rrow")
+				.child(avatar(me))
+				.child(html::div().class("rfake").title("Reply to this thread (a)").on_click(Msg::ReplyTo(t.id)).child(html::span("Write a reply...")))
+				.child(resolve)
+		});
 		card = card.child(
 			html::div()
 				.class("cact")
-				.child(reply)
-				.child(resolve)
 				.child(html::span(self.ai_label("Explain", review::Kind::Explain, Some(t.id))).class(self.ai_class("cab", review::Kind::Explain, Some(t.id))).title("Ask an AI agent to explain this comment (e)").on_click(Msg::Ai(review::Kind::Explain, Some(t.id))))
 				.child(html::span(self.ai_label("Respond with AI", review::Kind::Respond, Some(t.id))).class(self.ai_class("cab", review::Kind::Respond, Some(t.id))).title("Ask an AI agent to draft a reply (w)").on_click(Msg::Ai(review::Kind::Respond, Some(t.id)))),
 		);
@@ -2396,11 +2448,17 @@ impl App {
 	fn focus_path(&self) -> Option<String> {
 		let c = self.compose.as_ref()?;
 		Some(match c.kind {
-			ComposeKind::Inline { .. } => LINE_EDITOR,
-			ComposeKind::Files => TREE_FILTER,
-			_ => COMPOSER,
-		}
-		.to_owned())
+			ComposeKind::Inline { .. } => LINE_EDITOR.to_owned(),
+			ComposeKind::Files => TREE_FILTER.to_owned(),
+			ComposeKind::Comment(Some(t)) => format!("{}.ed", self.reply_box_path(t)),
+			_ => COMPOSER.to_owned(),
+		})
+	}
+
+	/// Where thread `t`'s reply box sits in the view: under the overview timeline or the file's diff.
+	fn reply_box_path(&self, t: u32) -> String {
+		let files = self.page.as_ref().is_some_and(|p| p.tab == PrTab::Files);
+		format!("{}.t{t}.rbox", if files { "main.pbody.fv.dp.ds" } else { "main.pbody.ov.ovm" })
 	}
 
 	fn send(&mut self, text: String) {
@@ -2747,7 +2805,10 @@ impl App {
 			},
 			"c" => self.compose = Some(Composer::new(ComposeKind::Comment(None), String::new())),
 			"a" => match p.thread {
-				Some(t) => self.compose = Some(Composer::new(ComposeKind::Comment(Some(t)), String::new())),
+				Some(t) => {
+					self.compose = Some(Composer::new(ComposeKind::Comment(Some(t)), String::new()));
+					self.tree_req = Some(self.reply_box_path(t));
+				},
 				None => self.note = "pick a comment first (n / p, or click one)".into(),
 			},
 			_ => {},
@@ -2774,6 +2835,7 @@ impl App {
 					p.thread = Some(t);
 				}
 				self.compose = Some(Composer::new(ComposeKind::Comment(Some(t)), String::new()));
+				self.tree_req = Some(self.reply_box_path(t));
 			},
 			Msg::Resolve(t, resolve) => {
 				if let Some(p) = &self.page {
@@ -3018,7 +3080,9 @@ pub fn run(org: Option<String>, demo: bool) -> anyhow::Result<()> {
 		// After the render, so the composer exists when it takes focus.
 		let want_focus = if app.ai.is_some() { app.ai_focus() } else { app.focus_path() };
 		if want_focus != focused {
-			session.focus(sf, want_focus.as_deref())?;
+			if let Err(e) = session.focus(sf, want_focus.as_deref()) {
+				app.note = format!("could not focus the box: {e}");
+			}
 			focused = want_focus;
 		}
 		let wait = Duration::from_millis(if app.busy > 0 { 100 } else { 1000 });
