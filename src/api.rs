@@ -610,10 +610,23 @@ impl Client {
 		Ok(())
 	}
 
+	/// Resolves (`closed`) or reopens (`active`) a comment thread.
+	pub fn set_thread_status(&self, pr: &Pr, thread: u32, status: &str) -> anyhow::Result<()> {
+		self.call("PATCH", &format!("{}/threads/{thread}?{API}", self.pr_url(pr)), Some(&json!({ "status": status })))?;
+		Ok(())
+	}
+
 	/// The PR's page in the browser.
 	pub fn web_url(&self, pr: &Pr) -> String {
 		let enc = |s: &str| urlencoding::encode(s).into_owned();
 		format!("{}/{}/_git/{}/pullrequest/{}", self.org, enc(&pr.repository.project.name), enc(&pr.repository.name), pr.pull_request_id)
+	}
+}
+
+impl Client {
+	/// A work item's page in the browser.
+	pub fn work_item_url(&self, pr: &Pr, id: u32) -> String {
+		format!("{}/{}/_workitems/edit/{id}", self.org, urlencoding::encode(&pr.repository.project.name))
 	}
 }
 

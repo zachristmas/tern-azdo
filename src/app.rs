@@ -111,7 +111,12 @@ const CSS: &str = "\
 .aipop .apr{display:flex}.pvx{max-height:220px;overflow-y:auto;white-space:pre-wrap;padding:6px 10px;border-radius:6px;font-size:12px;background:color-mix(in srgb,var(--sf-c-muted) 12%,transparent)}\
 .rvd{margin-left:2px;align-self:center}.rvd .ddm{left:auto;right:0;min-width:230px}.rvg.on{color:inherit}\
 .rvb.sec{margin-left:0;margin-right:2px;background:transparent;border-color:color-mix(in srgb,var(--sf-c-muted) 50%,transparent)}\
-.cact{display:flex;gap:10px;padding:4px 0 0 36px}.cab{color:var(--sf-c-muted);cursor:pointer;font-size:12px}.cab:hover{color:var(--sf-c-accent)}\
+.pact{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:2px 4px 0;padding:6px 0;flex-shrink:0}\
+.abtn{display:flex;align-items:center;gap:6px;padding:4px 12px;border-radius:6px;cursor:pointer;white-space:nowrap;font-weight:600;border:1px solid color-mix(in srgb,var(--sf-c-muted) 50%,transparent)}\
+.abtn:hover{border-color:var(--sf-c-accent);color:var(--sf-c-accent)}.abtn.pri{background:color-mix(in srgb,var(--sf-c-accent) 22%,transparent);border-color:var(--sf-c-accent)}\
+.abtn.on{border-color:var(--sf-c-accent)}.abtn.ok{color:#3fb950;border-color:#3fb950}.abtn.bad{color:#f85149;border-color:#f85149}.abtn.wait{color:#d29922;border-color:#d29922}\
+.cbtn{padding:2px 10px;border-radius:5px;cursor:pointer;font-size:12px;font-weight:600;border:1px solid color-mix(in srgb,var(--sf-c-muted) 50%,transparent)}.cbtn:hover{border-color:var(--sf-c-accent);color:var(--sf-c-accent)}.cbtn.pri{background:color-mix(in srgb,var(--sf-c-accent) 22%,transparent);border-color:var(--sf-c-accent)}\
+.cact{display:flex;align-items:center;gap:10px;padding:4px 0 0 36px}.cab{color:var(--sf-c-muted);cursor:pointer;font-size:12px}.cab:hover{color:var(--sf-c-accent)}\
 .rvp{overflow:hidden;white-space:nowrap}.pvt{cursor:pointer;color:var(--sf-c-accent);font-weight:600}.pvt.on{text-decoration:underline}\
 .pvb{height:100%;min-height:0;box-sizing:border-box;overflow-y:auto;white-space:pre-wrap;padding:6px 10px;border:1px solid var(--sf-c-accent);border-radius:6px;font-family:Geist,system-ui,sans-serif;font-size:12.5px}\
 .rvb{margin-left:auto;align-self:center;padding:3px 12px;border-radius:6px;cursor:pointer;font-weight:600;background:color-mix(in srgb,var(--sf-c-accent) 22%,transparent);border:1px solid var(--sf-c-accent)}\
@@ -253,6 +258,17 @@ enum Msg {
 	/// The whole file (true) or the changes with context.
 	Full(bool),
 	Thread(u32),
+	/// The action bar: cast a vote (10, 5, 0, -5, -10).
+	Vote(i32),
+	/// The action bar: a new comment on the pull request.
+	NewComment,
+	/// A thread's Reply button.
+	ReplyTo(u32),
+	/// A thread's Resolve (true) or Reopen (false) button.
+	Resolve(u32, bool),
+	/// The action bar: open the PR in the browser, or copy its link.
+	OpenWeb,
+	CopyLink,
 	/// A diff line number was clicked: comment on that line (the old side when true).
 	LineAt(u32, bool),
 	/// The line comment box's buttons.
@@ -364,6 +380,7 @@ impl SortMode {
 /// The dropdowns in the top bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Menu {
+	Vote,
 	Show,
 	Project,
 	Repo,
@@ -942,7 +959,7 @@ fn side(cells: &[diff::Cell<'_>], old: Option<bool>, lang: &str) -> html::El<Msg
 		};
 		gutter.push(row.into());
 	}
-	let mut code = ui::code(text).marks(marks);
+	let mut code = ui::code(text).marks(marks).prop("wrap", false);
 	if !lang.is_empty() {
 		code = code.lang(lang.to_owned());
 	}
@@ -1627,7 +1644,7 @@ impl App {
 	/// One pull request: its title, author and branches, the tabs, then the page. Nothing here moves when you switch PRs.
 	fn page_pane(&self, p: &Page) -> html::El<Msg> {
 		let pr = &p.pr;
-		let mut head = html::div().class("head").child(html::span(format!("!{}", pr.pull_request_id)).class("id")).child(html::span(pr.title.clone()).class("title"));
+		let mut head = html::div().class("head").child(html::span(format!("!{}", pr.pull_request_id)).class("id")).child(html::span(pr.title.clone()).class("title").href(self.client.as_ref().map(|c| c.web_url(pr)).unwrap_or_default()).title("Ctrl-click to open in the browser"));
 		if pr.is_draft {
 			head = head.child(html::span("draft").class("chip"));
 		}
@@ -1645,6 +1662,35 @@ impl App {
 			.child(html::span(format!("{} / {}", pr.repository.project.name, pr.repository.name)).class("dim right"))
 			.child(html::span("\u{b7}").class("dim"))
 			.child(time(&pr.creation_date, ""));
+		let mine = self.me.as_ref().and_then(|m| pr.vote_of(&m.id)).unwrap_or(0);
+		let (vtone, vlabel) = match mine {
+			10 | 5 => ("ok", api::vote_label(mine)),
+			-5 => ("wait", api::vote_label(mine)),
+			-10 => ("bad", api::vote_label(mine)),
+			_ => ("", "Vote"),
+		};
+		let vopen = self.menu == Some(Menu::Vote);
+		let mut vote = html::div().class("dd").child(
+			html::div()
+				.class(format!("abtn {vtone}{}", if vopen { " on" } else { "" }))
+				.title("Approve, wait for the author, or reject (v)")
+				.on_click(Msg::Menu(Menu::Vote))
+				.child(html::span(vlabel.to_owned()))
+				.child(html::span(if vopen { "\u{25b4}" } else { "\u{25be}" }).class("az")),
+		);
+		if vopen {
+			let mut m = html::div().class("ddm");
+			for (v, label) in [(10, "Approve"), (5, "Approve with suggestions"), (-5, "Wait for author"), (-10, "Reject"), (0, "Reset vote")] {
+				m = m.child(html::div().class(if v == mine && v != 0 { "ddi on" } else { "ddi" }).on_click(Msg::Vote(v)).child(html::span(label)));
+			}
+			vote = vote.child(m);
+		}
+		let actions = html::div()
+			.class("pact")
+			.child(html::span("Add comment").class("abtn pri").title("Comment on the pull request (c)").on_click(Msg::NewComment))
+			.child(vote)
+			.child(html::span("Open in browser").class("abtn").title("Open this pull request in Azure DevOps (o)").on_click(Msg::OpenWeb))
+			.child(html::span("Copy link").class("abtn").title("Copy the pull request link (y)").on_click(Msg::CopyLink));
 		let files = p.detail.as_ref().map_or(0, |d| d.changes.len());
 		let tab = |id: &str, label: String, on: bool| html::span(label).class(if on { "ptab on" } else { "ptab" }).on_click(Msg::PrTab(id.to_owned()));
 		let tabs = html::div()
@@ -1663,7 +1709,7 @@ impl App {
 		} else {
 			self.overview(p).into()
 		};
-		html::div().class("lwm").child(head).child(sub).child(tabs).child(html::div().class("pbb").child(body))
+		html::div().class("lwm").child(head).child(sub).child(actions).child(tabs).child(html::div().class("pbb").child(body))
 	}
 
 	/// The gear beside the AI buttons and the menu it opens: edit each prompt, or the checkout and agent.
@@ -1715,9 +1761,17 @@ impl App {
 			let body = html::div().class("cmb").child(meta).child(ui::md(c.content.clone().unwrap_or_default()));
 			card = card.child(html::div().class(if i == 0 { "cm" } else { "cm rep" }).child(avatar(&c.author.display_name)).child(body));
 		}
+		let reply = html::span("Reply").class("cbtn pri").title("Reply to this thread (a)").on_click(Msg::ReplyTo(t.id));
+		let resolve = if t.is_open() {
+			html::span("Resolve").class("cbtn").title("Mark this thread resolved").on_click(Msg::Resolve(t.id, true))
+		} else {
+			html::span("Reopen").class("cbtn").title("Reactivate this thread").on_click(Msg::Resolve(t.id, false))
+		};
 		card = card.child(
 			html::div()
 				.class("cact")
+				.child(reply)
+				.child(resolve)
 				.child(html::span(self.ai_label("Explain", review::Kind::Explain, Some(t.id))).class(self.ai_class("cab", review::Kind::Explain, Some(t.id))).title("Ask an AI agent to explain this comment (e)").on_click(Msg::Ai(review::Kind::Explain, Some(t.id))))
 				.child(html::span(self.ai_label("Respond with AI", review::Kind::Respond, Some(t.id))).class(self.ai_class("cab", review::Kind::Respond, Some(t.id))).title("Ask an AI agent to draft a reply (w)").on_click(Msg::Ai(review::Kind::Respond, Some(t.id)))),
 		);
@@ -1803,11 +1857,12 @@ impl App {
 				"New" | "To Do" => "dim",
 				_ => "acc",
 			};
+			let url = self.client.as_ref().map(|c| c.work_item_url(&p.pr, w.id)).unwrap_or_default();
 			card = card.child(
 				html::div()
 					.class("wi")
-					.child(html::div().child(html::span(format!("{} {}", w.kind, w.id)).class("wk")))
-					.child(html::div().child(html::span(w.title.clone())))
+					.child(html::div().child(html::span(format!("{} {}", w.kind, w.id)).class("wk").href(url.clone()).title("Ctrl-click to open in the browser")))
+					.child(html::div().child(html::span(w.title.clone()).href(url)))
 					.child(html::div().class("small").child(html::span("● ").class(tone)).child(html::span(w.state.clone()).class("dim"))),
 			);
 		}
@@ -2464,10 +2519,8 @@ impl App {
 				"0" => Some(0),
 				_ => None,
 			};
-			if let (Some(v), Some(p), Some(me)) = (vote, &self.page, &self.me) {
-				let job = Job::Vote { pr: p.pr.clone(), me: me.id.clone(), vote: v };
-				self.note = format!("voting {}…", api::vote_label(v));
-				self.start(job);
+			if let Some(v) = vote {
+				self.cast_vote(v);
 			}
 			return true;
 		}
@@ -2691,8 +2744,48 @@ impl App {
 		}
 	}
 
+	fn cast_vote(&mut self, v: i32) {
+		if let (Some(p), Some(me)) = (&self.page, &self.me) {
+			let job = Job::Vote { pr: p.pr.clone(), me: me.id.clone(), vote: v };
+			self.note = format!("voting {}…", api::vote_label(v));
+			self.start(job);
+		}
+	}
+
 	fn msg(&mut self, msg: Msg) {
 		match msg {
+			Msg::Vote(v) => {
+				self.menu = None;
+				self.cast_vote(v);
+			},
+			Msg::NewComment => self.compose = Some(Composer::new(ComposeKind::Comment(None), String::new())),
+			Msg::ReplyTo(t) => {
+				if let Some(p) = self.page.as_mut() {
+					p.thread = Some(t);
+				}
+				self.compose = Some(Composer::new(ComposeKind::Comment(Some(t)), String::new()));
+			},
+			Msg::Resolve(t, resolve) => {
+				if let Some(p) = &self.page {
+					let (status, what) = if resolve { ("closed", "resolve") } else { ("active", "reopen") };
+					let job = Job::ThreadStatus { pr: p.pr.clone(), thread: t, status, what };
+					self.note = format!("{what}…");
+					self.start(job);
+				}
+			},
+			Msg::OpenWeb => {
+				if let Some(u) = self.page.as_ref().and_then(|p| Some(self.client.as_ref()?.web_url(&p.pr))) {
+					self.note = match open_url(&u) {
+						Ok(()) => "opened in the browser".into(),
+						Err(e) => format!("could not open the browser: {e}"),
+					};
+				}
+			},
+			Msg::CopyLink => {
+				if let Some(u) = self.page.as_ref().and_then(|p| Some(self.client.as_ref()?.web_url(&p.pr))) {
+					self.copy(&u, "link");
+				}
+			},
 			Msg::Sort(id) => {
 				self.menu = None;
 				if let Some(m) = SortMode::ALL.into_iter().find(|m| m.id() == id) {

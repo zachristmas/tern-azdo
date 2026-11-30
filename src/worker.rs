@@ -20,6 +20,8 @@ pub enum Job {
 	InlineComment { pr: Pr, at: LineRef, text: String },
 	/// A new thread when `thread` is none, else a reply.
 	Comment { pr: Pr, thread: Option<u32>, text: String },
+	/// Resolve (`closed`) or reopen (`active`) a thread; `what` is for the status line.
+	ThreadStatus { pr: Pr, thread: u32, status: &'static str, what: &'static str },
 }
 
 /// A file's two sides; `None` for a side that is binary or too big.
@@ -48,6 +50,7 @@ fn demo(job: Job) -> Reply {
 			Reply::File(pr.pull_request_id, path, Ok((side(base), side(head))))
 		},
 		Job::Vote { pr, .. } => Reply::Wrote(pr.pull_request_id, "vote (demo, not sent)", Ok(())),
+		Job::ThreadStatus { pr, what, .. } => Reply::Wrote(pr.pull_request_id, what, Ok(())),
 		Job::Comment { pr, .. } | Job::InlineComment { pr, .. } => Reply::Wrote(pr.pull_request_id, "comment (demo, not sent)", Ok(())),
 	}
 }
@@ -75,6 +78,7 @@ pub fn start(client: Arc<Client>, job: Job, tx: Sender<Reply>) {
 			},
 			Job::Vote { pr, me, vote } => Reply::Wrote(pr.pull_request_id, "vote", client.vote(&pr, &me, vote).map_err(text)),
 			Job::InlineComment { pr, at, text: body } => Reply::Wrote(pr.pull_request_id, "comment", client.inline_comment(&pr, &at, &body).map_err(text)),
+			Job::ThreadStatus { pr, thread, status, what } => Reply::Wrote(pr.pull_request_id, what, client.set_thread_status(&pr, thread, status).map_err(text)),
 			Job::Comment { pr, thread, text: body } => {
 				let r = match thread {
 					Some(t) => client.reply(&pr, t, &body),
