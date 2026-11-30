@@ -116,7 +116,7 @@ const CSS: &str = "\
 .abtn:hover{border-color:var(--sf-c-accent);color:var(--sf-c-accent)}.abtn.pri{background:color-mix(in srgb,var(--sf-c-accent) 22%,transparent);border-color:var(--sf-c-accent)}\
 .abtn.on{border-color:var(--sf-c-accent)}.abtn.ok{color:#3fb950;border-color:#3fb950}.abtn.bad{color:#f85149;border-color:#f85149}.abtn.wait{color:#d29922;border-color:#d29922}\
 .cbtn{padding:2px 10px;border-radius:5px;cursor:pointer;font-size:12px;font-weight:600;border:1px solid color-mix(in srgb,var(--sf-c-muted) 50%,transparent)}.cbtn:hover{border-color:var(--sf-c-accent);color:var(--sf-c-accent)}.cbtn.pri{background:color-mix(in srgb,var(--sf-c-accent) 22%,transparent);border-color:var(--sf-c-accent)}\
-.rrow{display:flex;align-items:center;gap:8px;padding:10px 0 0}.rfake{flex:1;min-width:0;padding:6px 10px;border-radius:6px;cursor:text;color:var(--sf-c-muted);border:1px solid color-mix(in srgb,var(--sf-c-muted) 45%,transparent)}.rfake:hover{border-color:var(--sf-c-accent)}.rbox{display:flex;flex-direction:column;gap:8px;padding:10px 0 0}.cact{display:flex;align-items:center;gap:10px;padding:4px 0 0 36px}.cab{color:var(--sf-c-muted);cursor:pointer;font-size:12px}.cab:hover{color:var(--sf-c-accent)}\
+.rrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0 0}.rfake{flex:1 1 220px;min-width:0;padding:6px 10px;border-radius:6px;cursor:text;color:var(--sf-c-muted);border:1px solid color-mix(in srgb,var(--sf-c-muted) 75%,transparent)}.rfake:hover{border-color:var(--sf-c-accent)}.rbox{display:flex;flex-direction:column;gap:8px;padding:10px;margin-top:10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--sf-c-accent) 65%,transparent);background:color-mix(in srgb,var(--sf-c-muted) 7%,transparent)}.rbox:focus-within{border-color:var(--sf-c-accent);box-shadow:0 0 0 1px var(--sf-c-accent)}.cact{display:flex;align-items:center;gap:10px;padding:4px 0 0 36px}.cab{color:var(--sf-c-muted);cursor:pointer;font-size:12px}.cab:hover{color:var(--sf-c-accent)}\
 .rvp{overflow:hidden;white-space:nowrap}.pvt{cursor:pointer;color:var(--sf-c-accent);font-weight:600}.pvt.on{text-decoration:underline}\
 .pvb{height:100%;min-height:0;box-sizing:border-box;overflow-y:auto;white-space:pre-wrap;padding:6px 10px;border:1px solid var(--sf-c-accent);border-radius:6px;font-family:Geist,system-ui,sans-serif;font-size:12.5px}\
 .rvb{margin-left:auto;align-self:center;padding:3px 12px;border-radius:6px;cursor:pointer;font-weight:600;background:color-mix(in srgb,var(--sf-c-accent) 22%,transparent);border:1px solid var(--sf-c-accent)}\
@@ -1797,6 +1797,11 @@ impl App {
 		} else {
 			html::button("Reopen").class("azbtn").title("Reactivate this thread").on_click(Msg::Resolve(t.id, false))
 		};
+		let ai = |label: &str, kind: review::Kind, tip: &str| {
+			html::button(self.ai_label(label, kind, Some(t.id))).class(self.ai_class("azbtn ai", kind, Some(t.id))).title(tip.to_owned()).on_click(Msg::Ai(kind, Some(t.id)))
+		};
+		let explain = ai("Explain with AI", review::Kind::Explain, "Ask an AI agent to explain this comment (e)");
+		let respond = ai("Respond with AI", review::Kind::Respond, "Ask an AI agent to draft a reply (w)");
 		let me = self.me.as_ref().map_or("You", |m| m.display_name.as_str());
 		let replying = self.compose.as_ref().filter(|c| matches!(c.kind, ComposeKind::Comment(Some(id)) if id == t.id));
 		card = card.child(if let Some(c) = replying {
@@ -1818,6 +1823,8 @@ impl App {
 				.child(
 					html::div()
 						.class("azcbf")
+						.child(explain)
+						.child(respond)
 						.child(html::button("Cancel").class("azbtn").on_click(Msg::Cancel))
 						.child(resolve)
 						.child(html::button("Reply").class("azbtn pri").on_click(Msg::Submit)),
@@ -1827,17 +1834,10 @@ impl App {
 				.class("rrow")
 				.child(avatar(me))
 				.child(html::div().class("rfake").title("Reply to this thread (a)").on_click(Msg::ReplyTo(t.id)).child(html::span("Write a reply...")))
+				.child(explain)
+				.child(respond)
 				.child(resolve)
 		});
-		card = card.child(
-			html::div()
-				.class("cact")
-				.child(html::span(self.ai_label("Explain", review::Kind::Explain, Some(t.id))).class(self.ai_class("cab", review::Kind::Explain, Some(t.id))).title("Ask an AI agent to explain this comment (e)").on_click(Msg::Ai(review::Kind::Explain, Some(t.id))))
-				.child(html::span(self.ai_label("Respond with AI", review::Kind::Respond, Some(t.id))).class(self.ai_class("cab", review::Kind::Respond, Some(t.id))).title("Ask an AI agent to draft a reply (w)").on_click(Msg::Ai(review::Kind::Respond, Some(t.id)))),
-		);
-		if selected {
-			card = card.child(html::div().class("hint").child(html::span("a reply · e explain · w AI reply · n next · Esc done")));
-		}
 		card
 	}
 
