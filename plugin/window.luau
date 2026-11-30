@@ -49,17 +49,23 @@ tern.command({
 			return
 		end
 		cx:toast("info", "Azure DevOps", "Updating (pull, build, install)...")
-		tern.process.run({ "pwsh", "-NoProfile", "-File", script }, { timeout_ms = 600000 }, function(result, cx2)
+		tern.process.run({ "pwsh", "-NoProfile", "-File", script, "-NoReload" }, { timeout_ms = 600000 }, function(result, cx2)
 			if not cx2 then
 				return
 			end
-			if result.status == 0 then
-				local last = string.match(result.stdout, "([^\r\n]+)%s*$") or "done"
-				cx2:toast("success", "Azure DevOps", last .. ". Reopen the pane to use it.")
-			else
+			if result.status ~= 0 then
 				local err = string.match(result.stderr, "([^\r\n]+)%s*$") or ("exit " .. result.status)
 				cx2:toast("error", "Azure DevOps update failed", err)
+				return
 			end
+			local last = string.match(result.stdout, "([^\r\n]+)%s*$") or "done"
+			if string.find(last, "Already up to date", 1, true) then
+				cx2:toast("success", "Azure DevOps", last)
+				return
+			end
+			cx2:toast("success", "Azure DevOps", last .. ". Reopen the pane to use the new build.")
+			-- Reload last: it replaces this window half, so the toast above has to come first.
+			tern.process.run({ "tern", "plugin", "reload", "azdo" }, { timeout_ms = 30000 }, function() end)
 		end)
 	end,
 })
