@@ -3,7 +3,16 @@
 # are no longer locked get deleted. Restart the open Azure DevOps pane to pick up the new binary.
 param([switch]$NoPull)
 $ErrorActionPreference = 'Stop'
+$PSStyle.OutputRendering = 'PlainText'
+$env:NO_COLOR = '1'
+$env:CARGO_TERM_COLOR = 'never'
 Set-Location $PSScriptRoot
+
+# Plain one-line errors on stderr: the Tern palette command shows the last stderr line in a toast.
+trap {
+	[Console]::Error.WriteLine($_.Exception.Message)
+	exit 1
+}
 
 if (-not $NoPull) {
 	git fetch origin

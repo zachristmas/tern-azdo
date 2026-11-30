@@ -189,7 +189,7 @@ const CSS: &str = "\
 .rv{display:flex;align-items:center;gap:10px;padding:4px 0}\
 .vg{width:14px;text-align:center;font-weight:700;flex-shrink:0}\
 .small{font-size:11.5px}\
-.wi{padding:4px 0}.wk{color:var(--sf-c-accent);font-size:11.5px}\
+.wi{padding:4px 6px;border-radius:5px;cursor:pointer}.wi:hover{background:color-mix(in srgb,var(--sf-c-accent) 14%,transparent)}.wi:hover .wk,.wi:hover .wt{text-decoration:underline}.wk{color:var(--sf-c-accent);font-size:11.5px}.wt{color:var(--sf-c-accent)}.title.lnk{cursor:pointer}.title.lnk:hover{color:var(--sf-c-accent);text-decoration:underline}\
 .azfv{display:flex;gap:16px;height:100%;overflow:hidden;box-sizing:border-box;padding-top:10px;font-family:Geist,system-ui,sans-serif;font-size:12.9px}\
 .aztw{display:flex;flex-direction:column;gap:8px;max-height:100%;width:30%;min-width:240px;max-width:420px;flex-shrink:0;box-sizing:border-box}\
 .azth{display:flex;flex-direction:column;gap:6px}\
@@ -222,7 +222,7 @@ const CSS: &str = "\
 .azgl:not(.nil):not(.gap):hover::before{content:'+';position:absolute;left:4px;top:2px;width:14px;height:14px;line-height:14px;text-align:center;border-radius:3px;background:var(--sf-c-accent);color:#fff;font-weight:700}\
 .azcc{flex:1;min-width:0}\
 .azcc .sf-code{--sf-lh:18px;line-height:18px;font-size:12px;margin:0;border-radius:0;background:none;box-shadow:none}\
-.azcc .sf-code-body{padding:0}\
+.azcc .sf-code-body{padding:0}.azcc .sf-code-lines{min-width:100%;width:max-content}.azcc .sf-ln{min-width:100%;box-sizing:border-box}\
 .azcbox{margin:8px 8px 14px 44px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--sf-c-accent) 45%,transparent);border-radius:8px;display:flex;flex-direction:column;gap:10px;font-family:Geist,system-ui,sans-serif;font-size:12.9px}\
 .azcbh{display:flex;align-items:center;gap:10px}\
 .azcbf{display:flex;justify-content:flex-end;gap:8px}\
@@ -268,6 +268,8 @@ enum Msg {
 	Resolve(u32, bool),
 	/// The action bar: open the PR in the browser, or copy its link.
 	OpenWeb,
+	/// A work item (or any link) was clicked: open this URL in the browser.
+	OpenLink(String),
 	CopyLink,
 	/// A diff line number was clicked: comment on that line (the old side when true).
 	LineAt(u32, bool),
@@ -1644,7 +1646,7 @@ impl App {
 	/// One pull request: its title, author and branches, the tabs, then the page. Nothing here moves when you switch PRs.
 	fn page_pane(&self, p: &Page) -> html::El<Msg> {
 		let pr = &p.pr;
-		let mut head = html::div().class("head").child(html::span(format!("!{}", pr.pull_request_id)).class("id")).child(html::span(pr.title.clone()).class("title").href(self.client.as_ref().map(|c| c.web_url(pr)).unwrap_or_default()).title("Ctrl-click to open in the browser"));
+		let mut head = html::div().class("head").child(html::span(format!("!{}", pr.pull_request_id)).class("id")).child(html::span(pr.title.clone()).class("title lnk").title("Open this pull request in Azure DevOps").on_click(Msg::OpenWeb));
 		if pr.is_draft {
 			head = head.child(html::span("draft").class("chip"));
 		}
@@ -1861,8 +1863,10 @@ impl App {
 			card = card.child(
 				html::div()
 					.class("wi")
-					.child(html::div().child(html::span(format!("{} {}", w.kind, w.id)).class("wk").href(url.clone()).title("Ctrl-click to open in the browser")))
-					.child(html::div().child(html::span(w.title.clone()).href(url)))
+					.title("Open this work item in Azure DevOps")
+					.on_click(Msg::OpenLink(url))
+					.child(html::div().child(html::span(format!("{} {}", w.kind, w.id)).class("wk")))
+					.child(html::div().child(html::span(w.title.clone()).class("wt")))
 					.child(html::div().class("small").child(html::span("● ").class(tone)).child(html::span(w.state.clone()).class("dim"))),
 			);
 		}
@@ -2772,6 +2776,12 @@ impl App {
 					self.note = format!("{what}…");
 					self.start(job);
 				}
+			},
+			Msg::OpenLink(u) => {
+				self.note = match open_url(&u) {
+					Ok(()) => "opened in the browser".into(),
+					Err(e) => format!("could not open the browser: {e}"),
+				};
 			},
 			Msg::OpenWeb => {
 				if let Some(u) = self.page.as_ref().and_then(|p| Some(self.client.as_ref()?.web_url(&p.pr))) {
