@@ -13,6 +13,7 @@ mod demo;
 mod diff;
 mod filter;
 mod remote;
+mod resume;
 mod review;
 mod tree;
 mod worker;
@@ -61,8 +62,10 @@ fn list(which: &str) -> anyhow::Result<()> {
 fn main() -> anyhow::Result<()> {
 	let args: Vec<String> = std::env::args().skip(1).collect();
 	match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-		[] => app::run(config::resolve(), false),
-		["--demo"] => app::run(None, true),
+		[] => app::run(config::resolve(), false, resume::Resume::Last),
+		["--fresh"] => app::run(config::resolve(), false, resume::Resume::Fresh),
+		["--resume", pane] => app::run(config::resolve(), false, resume::Resume::Pane((*pane).to_owned())),
+		["--demo"] => app::run(None, true, resume::Resume::Fresh),
 		["list"] => list("all"),
 		["list", which @ ("review" | "mine" | "all")] => list(which),
 		["org"] => {
@@ -103,7 +106,7 @@ fn main() -> anyhow::Result<()> {
 			Ok(())
 		},
 		_ => {
-			eprintln!("usage: tern-azdo [--demo | list [review|mine|all] | org [ORG] | prompts | agent [NAME | --reset] | repos | repo ... | mcp | pat [--forget]]");
+			eprintln!("usage: tern-azdo [--demo | --fresh | --resume PANE | list [review|mine|all] | org [ORG] | prompts | agent [NAME | --reset] | repos | repo ... | mcp | pat [--forget]]");
 			std::process::exit(2);
 		},
 	}

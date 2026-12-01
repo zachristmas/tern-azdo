@@ -4,7 +4,8 @@
 # Last stdout line is the result ("Already up to date ..." or "Updated ..."). -NoReload leaves the
 # plugin reload to the caller (the palette command reloads after it has shown its toast).
 # After installing it restarts every running tern-azdo pane in this Tern window on the new binary
-# (a new pane opens beside each old one, then the old one closes); -NoRestart leaves them running.
+# (a new pane opens beside each old one with --resume <old pane id>, so it comes back to the same PR, tab and file,
+# then the old one closes); -NoRestart leaves them running.
 param([switch]$NoPull, [switch]$NoReload, [switch]$Force, [switch]$NoRestart)
 $ErrorActionPreference = 'Stop'
 $PSStyle.OutputRendering = 'PlainText'
@@ -58,7 +59,7 @@ if (-not $NoRestart) {
 		foreach ($b in $old) {
 			$launch = @('split', "$($b.id)", 'right', '--keep-open')
 			if ($b.cwd) { $launch += @('--cwd', $b.cwd) }
-			tern @launch -- tern-azdo | Out-Null
+			tern @launch -- tern-azdo --resume "$($b.id)" | Out-Null
 			if ($LASTEXITCODE -eq 0) {
 				tern close "$($b.id)" | Out-Null
 				$restarted++

@@ -22,7 +22,7 @@ mod nav;
 mod steer;
 
 use crate::{
-	filter, remote, review,
+	filter, remote, resume::{self, Resume}, review,
 	api::{self, Client, Detail, Identity, Pr, Thread},
 	config,
 	diff::{self, FileDiff},
@@ -400,10 +400,12 @@ enum StatusFilter {
 	Draft,
 	Approved,
 	Blocked,
+	/// Completed and abandoned PRs, which the other filters leave out.
+	Closed,
 }
 
 impl StatusFilter {
-	const ALL: [Self; 5] = [Self::Any, Self::Ready, Self::Draft, Self::Approved, Self::Blocked];
+	const ALL: [Self; 6] = [Self::Any, Self::Ready, Self::Draft, Self::Approved, Self::Blocked, Self::Closed];
 
 	fn id(self) -> &'static str {
 		match self {
@@ -412,6 +414,7 @@ impl StatusFilter {
 			Self::Draft => "draft",
 			Self::Approved => "approved",
 			Self::Blocked => "blocked",
+			Self::Closed => "closed",
 		}
 	}
 
@@ -422,6 +425,7 @@ impl StatusFilter {
 			Self::Draft => "Draft",
 			Self::Approved => "Approved",
 			Self::Blocked => "Blocked",
+			Self::Closed => "Closed",
 		}
 	}
 
@@ -433,6 +437,7 @@ impl StatusFilter {
 			Self::Draft => p.is_draft,
 			Self::Approved => p.reviewers.iter().any(|r| r.vote >= 5) && !blocked,
 			Self::Blocked => blocked,
+			Self::Closed => p.is_closed(),
 		}
 	}
 }
@@ -794,6 +799,14 @@ struct App {
 	rv_menu: bool,
 	/// Wrap long lines in the code shown with a comment thread.
 	wrap:    bool,
+	/// Closed PRs are being fetched.
+	closed_loading: bool,
+	/// This pane (`TERN_PANE`), whose state is saved under its id.
+	pane:    Option<String>,
+	/// Saved state waiting for the list to load, as a `go` command.
+	restore: Option<serde_json::Value>,
+	/// The state last saved.
+	resume_last: String,
 	page:    Option<Page>,
 	compose: Option<Composer>,
 	voting:  bool,
@@ -1112,7 +1125,7 @@ fn pane_size() -> Option<(f64, f64)> {
 }
 
 impl App {
-	fn new(org: Option<String>, demo: bool) -> Self {
+	fn new(org: Option<String>, demo: bool, resume: Resume) -> Self {
 		let (tx, rx) = mpsc::channel();
 		let size = pane_size();
 		let forced = std::env::var("TERN_AZDO_COLS").ok().and_then(|v| v.parse::<f64>().ok());
@@ -1143,6 +1156,10 @@ impl App {
 			ai_run: HashMap::new(),
 			rv_menu: false,
 			wrap: false,
+			closed_loading: false,
+			pane: None,
+			restore: None,
+			resume_last: String::new(),
 			page: None,
 			compose: None,
 			voting: false,
@@ -1158,6 +1175,7 @@ impl App {
 			g_pending: false,
 			tree_req: None,
 		};
+		app.load_resume(resume);
 		if demo {
 			app.client = Some(Arc::new(Client::demo()));
 			app.refresh();
@@ -1191,12 +1209,24 @@ impl App {
 		}
 	}
 
+	/// Fetch the closed PRs when the Closed status is showing.
+	fn load_closed(&mut self) {
+		if self.status == StatusFilter::Closed && !self.closed_loading && self.me.is_some() {
+			self.closed_loading = true;
+			let me = self.me_id().to_owned();
+			self.start(Job::LoadClosed(me));
+		}
+	}
+
 	fn me_id(&self) -> &str {
 		self.me.as_ref().map_or("", |m| m.id.as_str())
 	}
 
 	fn in_tab(&self, pr: &Pr, tab: ListTab) -> bool {
 		let me = self.me_id();
+		if pr.is_closed() != (self.status == StatusFilter::Closed) {
+			return false;
+		}
 		match tab {
 			ListTab::Review => pr.reviewers.iter().any(|r| r.id == me) && pr.created_by.id != me,
 			ListTab::Mine => pr.created_by.id == me,
@@ -1363,21 +1393,39 @@ impl App {
 			self.busy = self.busy.saturating_sub(1);
 			match reply {
 				Reply::Loaded(Ok((me, prs))) => {
-					let first = self.me.is_none();
+					let first = self.me.is_none() && self.restore.is_none();
 					self.me = Some(me);
+					// Closed PRs come from their own load; a refresh keeps what it fetched.
+					let closed: Vec<Pr> = self.prs.drain(..).filter(Pr::is_closed).collect();
 					self.prs = prs;
+					self.prs.extend(closed);
 					self.loading = false;
 					self.error = None;
 					if first && !self.prs.iter().any(|p| self.in_tab(p, ListTab::Review)) {
 						self.tab = if self.prs.iter().any(|p| self.in_tab(p, ListTab::Mine)) { ListTab::Mine } else { ListTab::All };
 					}
 					self.fix_selection();
+					self.load_closed();
+					// Back to where this view was: the same move a script makes with `go`.
+					if let Some(c) = self.restore.take() {
+						self.steer_apply(&c);
+					}
 					if self.page.is_none() && self.nav.is_none() {
 						match self.sel {
 							Some(id) if self.rail_shown() => self.open(id),
 							_ => self.open_nav(),
 						}
 					}
+				},
+				Reply::Closed(Ok(prs)) => {
+					self.closed_loading = false;
+					self.prs.retain(|p| !p.is_closed());
+					self.prs.extend(prs);
+					self.fix_selection();
+				},
+				Reply::Closed(Err(e)) => {
+					self.closed_loading = false;
+					self.error = Some(e);
 				},
 				Reply::Loaded(Err(e)) => {
 					self.loading = false;
@@ -2887,6 +2935,7 @@ impl App {
 				if let Some(f) = StatusFilter::ALL.into_iter().find(|f| f.id() == id) {
 					self.status = f;
 					self.fix_selection();
+					self.load_closed();
 				}
 			},
 			Msg::Open(id) => self.open(id),
@@ -3040,14 +3089,14 @@ fn ctrl_from_meta(mut key: Key) -> Key {
 	key
 }
 
-pub fn run(org: Option<String>, demo: bool) -> anyhow::Result<()> {
+pub fn run(org: Option<String>, demo: bool, resume: Resume) -> anyhow::Result<()> {
 	let Some(mut session) = Session::<Msg>::connect(Options::new().feature(feature::SEND).feature(feature::EDIT))? else {
 		anyhow::bail!("the interactive view needs Tern; use `tern-azdo list` elsewhere");
 	};
 	let sf = session.open(SurfaceOptions::screen().title("Pull Requests").role("azdo"))?;
 	session.stylesheet(sf, "azdo", Some(CSS))?;
 	session.stylesheet(sf, "azdo-ui", Some(&App::ui_css(&config::ui())))?;
-	let mut app = App::new(org, demo);
+	let mut app = App::new(org, demo, resume);
 	let mut focused: Option<String> = None;
 	let mut rows_checked = Instant::now();
 	// TERN_AZDO_TRACE=file logs every input, for seeing what Tern sends.
@@ -3144,6 +3193,8 @@ pub fn run(org: Option<String>, demo: bool) -> anyhow::Result<()> {
 			_ => {},
 		}
 	}
+	// The user quit: nothing to come back to.
+	resume::forget(app.pane.as_deref());
 	session.close()?;
 	Ok(())
 }

@@ -63,9 +63,17 @@ pub struct Pr {
 	pub reviewers:       Vec<Reviewer>,
 	#[serde(default)]
 	pub merge_status:    Option<String>,
+	/// `active`, `completed` or `abandoned`.
+	#[serde(default)]
+	pub status:          Option<String>,
 }
 
 impl Pr {
+	/// Completed or abandoned.
+	pub fn is_closed(&self) -> bool {
+		matches!(self.status.as_deref(), Some("completed" | "abandoned"))
+	}
+
 	pub fn source(&self) -> &str {
 		branch(&self.source_ref_name)
 	}
@@ -481,6 +489,23 @@ impl Client {
 			all.extend(page.value);
 			if n < PAGE {
 				break;
+			}
+		}
+		Ok(all)
+	}
+
+	/// Recently closed PRs (completed or abandoned): the newest of the user's own, of those they review, and of the org.
+	pub fn closed_prs(&self, me: &str) -> anyhow::Result<Vec<Pr>> {
+		let mut all: Vec<Pr> = Vec::new();
+		for who in [format!("&searchCriteria.creatorId={me}"), format!("&searchCriteria.reviewerId={me}"), String::new()] {
+			for status in ["completed", "abandoned"] {
+				let url = format!("{}/_apis/git/pullrequests?searchCriteria.status={status}{who}&$top=150&{API}", self.org);
+				let page: List<Pr> = self.get(&url)?;
+				for p in page.value {
+					if !all.iter().any(|q| q.pull_request_id == p.pull_request_id) {
+						all.push(p);
+					}
+				}
 			}
 		}
 		Ok(all)

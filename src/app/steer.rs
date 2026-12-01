@@ -8,7 +8,9 @@ use tern_sdk::ui::{self, html};
 
 use crate::config;
 
-use super::{AiReq, App, ComposeKind, SizeKind, Composer, FILES_DS, JUMP_LEAD, Msg, OV_MAIN, Page, PrTab, ScrollReq, api, filter, remote, review, tree};
+use crate::resume::{self, Resume};
+
+use super::{AiReq, App, ListTab, SortMode, StatusFilter, ComposeKind, SizeKind, Composer, FILES_DS, JUMP_LEAD, Msg, OV_MAIN, Page, PrTab, ScrollReq, api, filter, remote, review, tree};
 
 impl Page {
 	/// A path as the filter and the commands see it: no leading slash.
@@ -235,7 +237,70 @@ impl App {
 			remote::write_state(&state);
 			self.steer_last = text;
 		}
+		// Not while a restore is still moving the view, or before the list is in: that state would overwrite the saved one.
+		let demo = self.client.as_ref().is_some_and(|c| c.demo);
+		if !demo && self.restore.is_none() && self.steer_wait.is_none() && !self.prs.is_empty() {
+			let saved = self.resume_state();
+			let text = saved.to_string();
+			if text != self.resume_last {
+				resume::write(self.pane.as_deref(), &saved);
+				self.resume_last = text;
+			}
+		}
 		changed
+	}
+
+	/// What a restart needs to come back here: the list's filters, and a `go` to the open pull request, tab and file.
+	fn resume_state(&self) -> Value {
+		let mut v = json!({
+			"cmd": "go",
+			"wrap": self.wrap,
+			"list": { "tab": self.tab.id(), "project": self.project, "repo": self.repo, "status": self.status.id(), "sort": self.sort.id(), "filter": self.filter },
+		});
+		if let Some(p) = &self.page {
+			v["pr"] = json!(p.pr.pull_request_id);
+			v["split"] = json!(p.split);
+			v["full"] = json!(p.full);
+			if p.tab == PrTab::Files {
+				v["tab"] = json!("files");
+				v["file"] = json!(p.change().map(|c| Page::bare(c.path())));
+				if !p.filter.text().trim().is_empty() {
+					v["filter"] = json!(p.filter.text());
+				}
+			} else {
+				v["tab"] = json!("overview");
+			}
+		}
+		v
+	}
+
+	/// Start from saved state: the list's filters now, the pull request once the list has loaded.
+	pub(super) fn load_resume(&mut self, resume: Resume) {
+		self.pane = std::env::var("TERN_PANE").ok().filter(|p| !p.is_empty());
+		resume::prune();
+		let saved = match &resume {
+			Resume::Fresh => None,
+			Resume::Pane(id) => resume::take(id),
+			Resume::Last => resume::last(),
+		};
+		let Some(v) = saved else { return };
+		let list = &v["list"];
+		if let Some(t) = ListTab::ALL.into_iter().find(|t| Some(t.id()) == list["tab"].as_str()) {
+			self.tab = t;
+		}
+		if let Some(s) = StatusFilter::ALL.into_iter().find(|s| Some(s.id()) == list["status"].as_str()) {
+			self.status = s;
+		}
+		if let Some(s) = SortMode::ALL.into_iter().find(|s| Some(s.id()) == list["sort"].as_str()) {
+			self.sort = s;
+		}
+		self.project = list["project"].as_str().map(str::to_owned);
+		self.repo = list["repo"].as_str().map(str::to_owned);
+		self.filter = list["filter"].as_str().unwrap_or_default().to_owned();
+		self.wrap = v["wrap"].as_bool().unwrap_or(false);
+		if v["pr"].is_u64() {
+			self.restore = Some(v);
+		}
 	}
 
 	fn steer_done(&mut self, c: &Value) {
@@ -331,6 +396,19 @@ impl App {
 		if self.page.is_none() {
 			return;
 		}
+		if let Some(split) = c["split"].as_bool()
+			&& let Some(p) = &mut self.page
+		{
+			p.split = split;
+		}
+		if let Some(full) = c["full"].as_bool()
+			&& self.page.as_ref().is_some_and(|p| p.full != full)
+		{
+			if let Some(p) = &mut self.page {
+				p.full = full;
+			}
+			self.rebuild_diffs();
+		}
 		match c["tab"].as_str() {
 			Some("overview") => {
 				if let Some(p) = &mut self.page {
@@ -373,7 +451,7 @@ impl App {
 	}
 
 	/// Act on one command. False when it waits for a pull request to load.
-	fn steer_apply(&mut self, c: &Value) -> bool {
+	pub(super) fn steer_apply(&mut self, c: &Value) -> bool {
 		match c["cmd"].as_str().unwrap_or_default() {
 			"dismiss" => {
 				self.nav = None;

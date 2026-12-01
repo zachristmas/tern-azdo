@@ -11,6 +11,8 @@ use crate::{
 pub enum Job {
 	/// Who am I, and every active PR in the org.
 	Load,
+	/// Recently closed PRs, for the Closed status. `me` is the signed-in user's id.
+	LoadClosed(String),
 	/// The PR again (fresh votes) and its files, threads and work items.
 	Detail(Pr),
 	/// Both sides of one file.
@@ -29,6 +31,7 @@ pub type Sides = (Option<String>, Option<String>);
 
 pub enum Reply {
 	Loaded(Result<(Identity, Vec<Pr>), String>),
+	Closed(Result<Vec<Pr>, String>),
 	Detail(u32, Result<Box<(Pr, Detail)>, String>),
 	File(u32, String, Result<Sides, String>),
 	/// A write finished: what it was, for the status line.
@@ -44,6 +47,7 @@ fn demo(job: Job) -> Reply {
 	std::thread::sleep(std::time::Duration::from_millis(250));
 	match job {
 		Job::Load => Reply::Loaded(Ok((demo::me(), demo::prs()))),
+		Job::LoadClosed(_) => Reply::Closed(Ok(Vec::new())),
 		Job::Detail(pr) => Reply::Detail(pr.pull_request_id, Ok(Box::new((pr.clone(), demo::detail(&pr))))),
 		Job::File { pr, path, base, head } => {
 			let side = |b: Option<String>| b.map_or(Some(String::new()), |b| demo::blob(&b));
@@ -63,6 +67,7 @@ pub fn start(client: Arc<Client>, job: Job, tx: Sender<Reply>) {
 		}
 		let reply = match job {
 			Job::Load => Reply::Loaded((|| Ok::<_, anyhow::Error>((client.me()?, client.active_prs()?)))().map_err(text)),
+				Job::LoadClosed(me) => Reply::Closed(client.closed_prs(&me).map_err(text)),
 			Job::Detail(pr) => {
 				let id = pr.pull_request_id;
 				Reply::Detail(id, (|| Ok::<_, anyhow::Error>(Box::new((client.pr(&pr)?, client.detail(&pr)?))))().map_err(text))

@@ -275,6 +275,16 @@ impl App {
 				}
 				return;
 			},
+			"paste" => {
+				// One line: a pasted newline would make the query unmatchable.
+				let t = key.text.clone().unwrap_or_default().replace(['\r', '\n'], " ");
+				if let Some(n) = &mut self.nav {
+					n.query.push_str(t.trim());
+					n.sel = 0;
+				}
+				self.tree_req = Some(row_path(0));
+				return;
+			},
 			_ => {
 				if let Some(t) = key.typed().filter(|_| !key.ctrl && !key.alt) {
 					let t = t.to_owned();
